@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Nugget</string>
+    <string name="add_nugget">Add nugget</string>
+    <string name="widget_label">💡 Nugget</string>
+    <string name="widget_description">Capture a nugget to Notion in one tap</string>
+    <string name="settings_title">Nugget settings</string>
+    <string name="new_nugget">💡 New nugget</string>
+    <string name="hint">What\'s the nugget?</string>
+    <string name="themes">Theme</string>
+    <string name="themes_loading">Loading themes from Notion, try again in a second</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="mic">Dictate</string>
+    <string name="speak_prompt">Speak your nugget</string>
+    <string name="no_voice">No speech recognizer on this phone</string>
+    <string name="empty">Write something first</string>
+    <string name="saved">Nugget saved</string>
+    <string name="setup_first">Add your Notion token first</string>
+    <string name="token_label">Notion integration secret</string>
+    <string name="token_hint">ntn_…</string>
+    <string name="db_label">Nuggets database (ID or link)</string>
+    <string name="open_integrations">Create integration in Notion</string>
+    <string name="save_test">Save &amp; test</string>
+    <string name="try_it">Add a nugget now</string>
+    <string name="testing">Testing…</string>
+    <string name="missing_fields">Token and database are both needed</string>
+    <string name="connected">Connected. %1$d themes loaded. Long-press your home screen → Widgets → Nugget.</string>
+    <string name="failed">Failed: %1$s</string>
+    <string name="setup_help">1. Create an internal integration in Notion and copy its secret.\n2. Open 💡 Nuggets in Notion → ••• → Connections → add the integration.\n3. Paste the secret below, then Save &amp; test.</string>
+</resources>
