@@ -1,0 +1,28 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="6dp">
+
+    <TextView
+        android:id="@+id/widget_add"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:paddingStart="16dp"
+        android:text="@string/widget_label"
+        android:textColor="@color/widget_text"
+        android:textSize="17sp" />
+
+    <ImageView
+        android:id="@+id/widget_mic"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:background="@drawable/mic_bg"
+        android:contentDescription="@string/mic"
+        android:padding="10dp"
+        android:src="@drawable/ic_mic" />
+</LinearLayout>
