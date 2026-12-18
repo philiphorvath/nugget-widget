@@ -52,6 +52,34 @@
             android:importantForAutofill="no"
             android:inputType="textUri" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/tasks_db_label"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/tasks_database"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:importantForAutofill="no"
+            android:inputType="textUri" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/projects_db_label"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/projects_database"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:importantForAutofill="no"
+            android:inputType="textUri" />
+
         <Button
             android:id="@+id/save_test"
             android:layout_width="match_parent"
