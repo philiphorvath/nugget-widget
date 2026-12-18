@@ -21,6 +21,25 @@ class Prefs(context: Context) {
         get() = sp.getString("draft", "") ?: ""
         set(v) = sp.edit().putString("draft", v).apply()
 
+    /** Cached last nuggets as (title, url), shown instantly while Notion refreshes. */
+    var recent: List<Pair<String, String>>
+        get() {
+            val raw = sp.getString("recent", "") ?: ""
+            if (raw.isBlank()) return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(raw)
+                (0 until arr.length()).map {
+                    val o = arr.getJSONObject(it)
+                    Pair(o.getString("t"), o.getString("u"))
+                }
+            }.getOrDefault(emptyList())
+        }
+        set(v) {
+            val arr = org.json.JSONArray()
+            v.forEach { arr.put(org.json.JSONObject().put("t", it.first).put("u", it.second)) }
+            sp.edit().putString("recent", arr.toString()).apply()
+        }
+
     val isConfigured: Boolean get() = token.isNotBlank() && databaseId.isNotBlank()
 
     companion object {

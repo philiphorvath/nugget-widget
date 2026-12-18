@@ -4,13 +4,16 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.text.TextUtils
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -58,6 +61,8 @@ class QuickAddActivity : Activity() {
         input.setText(prefs.draft)
         input.setSelection(input.text.length)
         handleIntent(intent)
+        showRecent(prefs.recent)
+        refreshRecentInBackground()
         refreshThemesInBackground()
         input.requestFocus()
     }
@@ -111,6 +116,50 @@ class QuickAddActivity : Activity() {
         if (requestCode == REQ_VOICE && resultCode == RESULT_OK) {
             val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!text.isNullOrBlank()) appendText(text)
+        }
+    }
+
+    // ---- Recent nuggets ----
+
+    private fun refreshRecentInBackground() {
+        val token = prefs.token
+        val db = prefs.databaseId
+        Thread {
+            runCatching { NotionClient(token).fetchRecent(db, 3) }.onSuccess { items ->
+                prefs.recent = items
+                runOnUiThread { if (!isFinishing && !isDestroyed) showRecent(items) }
+            }
+        }.start()
+    }
+
+    private fun showRecent(items: List<Pair<String, String>>) {
+        val list = findViewById<LinearLayout>(R.id.recent_list)
+        list.removeAllViews()
+        if (items.isEmpty()) {
+            list.visibility = View.GONE
+            return
+        }
+        list.visibility = View.VISIBLE
+        val pad = (6 * resources.displayMetrics.density).toInt()
+        items.forEach { (title, url) ->
+            val row = TextView(this)
+            row.text = "↗  $title"
+            row.maxLines = 1
+            row.ellipsize = TextUtils.TruncateAt.END
+            row.textSize = 14f
+            row.alpha = 0.75f
+            row.setPadding(0, pad, 0, pad)
+            row.setOnClickListener { openUrl(url) }
+            list.addView(row)
+        }
+    }
+
+    private fun openUrl(url: String) {
+        if (url.isBlank()) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, url, Toast.LENGTH_SHORT).show()
         }
     }
 

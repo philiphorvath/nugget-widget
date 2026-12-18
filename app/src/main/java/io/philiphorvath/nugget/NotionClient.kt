@@ -17,6 +17,23 @@ class NotionClient(private val token: String) {
         return (0 until options.length()).map { options.getJSONObject(it).getString("name") }
     }
 
+    /** Newest nuggets first, as (title, url) pairs. */
+    fun fetchRecent(databaseId: String, count: Int = 3): List<Pair<String, String>> {
+        val body = JSONObject()
+            .put("page_size", count)
+            .put("sorts", JSONArray().put(
+                JSONObject().put("timestamp", "created_time").put("direction", "descending")
+            ))
+        val results = request("POST", "databases/$databaseId/query", body).getJSONArray("results")
+        return (0 until results.length()).map { i ->
+            val page = results.getJSONObject(i)
+            val parts = page.getJSONObject("properties").optJSONObject(TITLE)?.optJSONArray("title")
+            val title = if (parts == null) "" else
+                (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("plain_text") }
+            Pair(title.ifBlank { "(untitled)" }, page.optString("url"))
+        }
+    }
+
     /** Creates a nugget page. Returns the URL of the new page. */
     fun createNugget(databaseId: String, text: String, themes: List<String>): String {
         val clean = text.trim()
