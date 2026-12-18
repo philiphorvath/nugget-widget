@@ -9,15 +9,16 @@ import java.net.URL
 /** Minimal Notion REST client. Call from a background thread. */
 class NotionClient(private val token: String) {
 
-    /** Returns the option names of the database's "Theme" multi-select. */
-    fun fetchThemes(databaseId: String): List<String> {
+    /** Option names of a select or multi-select property in a database. */
+    fun fetchOptions(databaseId: String, property: String): List<String> {
         val json = request("GET", "databases/$databaseId", null)
-        val theme = json.getJSONObject("properties").optJSONObject(THEME) ?: return emptyList()
-        val options = theme.optJSONObject("multi_select")?.optJSONArray("options") ?: return emptyList()
+        val prop = json.getJSONObject("properties").optJSONObject(property) ?: return emptyList()
+        val holder = prop.optJSONObject("multi_select") ?: prop.optJSONObject("select") ?: return emptyList()
+        val options = holder.optJSONArray("options") ?: return emptyList()
         return (0 until options.length()).map { options.getJSONObject(it).getString("name") }
     }
 
-    /** Newest nuggets first, as (title, url) pairs. */
+    /** Newest pages first, as (title, url) pairs. */
     fun fetchRecent(databaseId: String, count: Int = 3): List<Pair<String, String>> {
         val body = JSONObject()
             .put("page_size", count)
@@ -27,36 +28,100 @@ class NotionClient(private val token: String) {
         val results = request("POST", "databases/$databaseId/query", body).getJSONArray("results")
         return (0 until results.length()).map { i ->
             val page = results.getJSONObject(i)
-            val parts = page.getJSONObject("properties").optJSONObject(TITLE)?.optJSONArray("title")
-            val title = if (parts == null) "" else
-                (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("plain_text") }
-            Pair(title.ifBlank { "(untitled)" }, page.optString("url"))
+            Pair(titleOf(page).ifBlank { "(untitled)" }, page.optString("url"))
         }
+    }
+
+    /** Open projects (not Done / Canceled), most recently edited first, as (name, id). */
+    fun fetchProjects(projectsDbId: String): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        var cursor: String? = null
+        val filter = JSONObject().put("and", JSONArray()
+            .put(JSONObject().put("property", "Status").put("status", JSONObject().put("does_not_equal", "Done")))
+            .put(JSONObject().put("property", "Status").put("status", JSONObject().put("does_not_equal", "Canceled"))))
+        do {
+            val body = JSONObject()
+                .put("page_size", 100)
+                .put("filter", filter)
+                .put("sorts", JSONArray().put(
+                    JSONObject().put("timestamp", "last_edited_time").put("direction", "descending")
+                ))
+            if (cursor != null) body.put("start_cursor", cursor)
+            val json = request("POST", "databases/$projectsDbId/query", body)
+            val results = json.getJSONArray("results")
+            for (i in 0 until results.length()) {
+                val page = results.getJSONObject(i)
+                val name = titleOf(page)
+                if (name.isNotBlank()) out.add(Pair(name, page.getString("id")))
+            }
+            cursor = if (json.optBoolean("has_more")) json.optString("next_cursor") else null
+        } while (cursor != null && out.size < 500)
+        return out
     }
 
     /** Creates a nugget page. Returns the URL of the new page. */
     fun createNugget(databaseId: String, text: String, themes: List<String>): String {
-        val clean = text.trim()
-        val firstLine = clean.lineSequence().first().trim()
-        val title = if (firstLine.length > TITLE_MAX) firstLine.take(TITLE_MAX - 1) + "…" else firstLine
-
+        val (title, full) = split(text)
         val props = JSONObject()
-            .put(TITLE, JSONObject().put("title", richText(title)))
-            .put(STATUS, JSONObject().put("select", JSONObject().put("name", "Raw")))
-        if (clean != title) {
-            // Full text goes to Raw Text whenever the title had to be shortened.
-            props.put(RAW_TEXT, JSONObject().put("rich_text", richText(clean)))
-        }
+            .put(NUGGET_TITLE, JSONObject().put("title", richText(title)))
+            .put("Status", JSONObject().put("select", JSONObject().put("name", "Raw")))
+        if (full != title) props.put("Raw Text", JSONObject().put("rich_text", richText(full)))
         if (themes.isNotEmpty()) {
             val arr = JSONArray()
             themes.forEach { arr.put(JSONObject().put("name", it)) }
-            props.put(THEME, JSONObject().put("multi_select", arr))
+            props.put("Theme", JSONObject().put("multi_select", arr))
         }
+        return create(databaseId, props)
+    }
 
+    /** Creates a task. projectId, priority and due (yyyy-MM-dd) are optional. */
+    fun createTask(
+        databaseId: String,
+        text: String,
+        projectId: String?,
+        priority: String?,
+        due: String?
+    ): String {
+        val (title, full) = split(text)
+        val props = JSONObject()
+            .put(TASK_TITLE, JSONObject().put("title", richText(title)))
+            .put("ARO", JSONObject().put("select", JSONObject().put("name", "Aware")))
+        if (full != title) props.put("Summary", JSONObject().put("rich_text", richText(full)))
+        if (projectId != null) {
+            props.put("Project", JSONObject().put("relation", JSONArray().put(JSONObject().put("id", projectId))))
+        }
+        if (priority != null) props.put("Priority", JSONObject().put("select", JSONObject().put("name", priority)))
+        if (due != null) props.put("Due", JSONObject().put("date", JSONObject().put("start", due)))
+        return create(databaseId, props)
+    }
+
+    private fun create(databaseId: String, props: JSONObject): String {
         val body = JSONObject()
             .put("parent", JSONObject().put("database_id", databaseId))
             .put("properties", props)
         return request("POST", "pages", body).optString("url")
+    }
+
+    /** Title = first line (max 200 chars); full = whole trimmed text. */
+    private fun split(text: String): Pair<String, String> {
+        val clean = text.trim()
+        val firstLine = clean.lineSequence().first().trim()
+        val title = if (firstLine.length > TITLE_MAX) firstLine.take(TITLE_MAX - 1) + "…" else firstLine
+        return Pair(title, clean)
+    }
+
+    /** Plain text of whichever property is the page's title. */
+    private fun titleOf(page: JSONObject): String {
+        val props = page.optJSONObject("properties") ?: return ""
+        val keys = props.keys()
+        while (keys.hasNext()) {
+            val p = props.getJSONObject(keys.next())
+            if (p.optString("type") == "title") {
+                val parts = p.optJSONArray("title") ?: return ""
+                return (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("plain_text") }
+            }
+        }
+        return ""
     }
 
     /** Notion caps each rich-text item at 2000 characters, so split long text. */
@@ -95,10 +160,8 @@ class NotionClient(private val token: String) {
     }
 
     companion object {
-        const val TITLE = "Nugget"
-        const val RAW_TEXT = "Raw Text"
-        const val THEME = "Theme"
-        const val STATUS = "Status"
+        const val NUGGET_TITLE = "Nugget"
+        const val TASK_TITLE = "Task name"
         const val TITLE_MAX = 200
     }
 }

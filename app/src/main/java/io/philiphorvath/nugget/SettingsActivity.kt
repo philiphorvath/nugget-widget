@@ -13,6 +13,8 @@ class SettingsActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var tokenField: EditText
     private lateinit var dbField: EditText
+    private lateinit var tasksField: EditText
+    private lateinit var projectsField: EditText
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,10 +24,14 @@ class SettingsActivity : Activity() {
 
         tokenField = findViewById(R.id.token)
         dbField = findViewById(R.id.database)
+        tasksField = findViewById(R.id.tasks_database)
+        projectsField = findViewById(R.id.projects_database)
         status = findViewById(R.id.status)
 
         tokenField.setText(prefs.token)
         dbField.setText(prefs.databaseId)
+        tasksField.setText(prefs.tasksDbId)
+        projectsField.setText(prefs.projectsDbId)
 
         findViewById<Button>(R.id.open_integrations).setOnClickListener {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.notion.so/profile/integrations")))
@@ -39,23 +45,34 @@ class SettingsActivity : Activity() {
     private fun saveAndTest() {
         prefs.token = tokenField.text.toString()
         prefs.databaseId = dbField.text.toString()
+        prefs.tasksDbId = tasksField.text.toString()
+        prefs.projectsDbId = projectsField.text.toString()
         dbField.setText(prefs.databaseId)
+        tasksField.setText(prefs.tasksDbId)
+        projectsField.setText(prefs.projectsDbId)
         if (!prefs.isConfigured) {
             status.setText(R.string.missing_fields)
             return
         }
         status.setText(R.string.testing)
         val token = prefs.token
-        val db = prefs.databaseId
+        val nuggetDb = prefs.databaseId
+        val tasksDb = prefs.tasksDbId
+        val projectsDb = prefs.projectsDbId
         Thread {
-            val result = runCatching { NotionClient(token).fetchThemes(db) }
+            val client = NotionClient(token)
+            val ok = getString(R.string.ok)
+            val nuggets = runCatching { client.fetchOptions(nuggetDb, "Theme") }
+                .onSuccess { if (it.isNotEmpty()) prefs.themes = it }
+                .fold({ ok }, { it.message ?: "error" })
+            val tasks = runCatching { client.fetchOptions(tasksDb, "Priority") }
+                .onSuccess { if (it.isNotEmpty()) prefs.priorities = it }
+                .fold({ ok }, { it.message ?: "error" })
+            val projects = runCatching { client.fetchProjects(projectsDb) }
+                .onSuccess { if (it.isNotEmpty()) prefs.projects = it }
+                .fold({ "$ok (${it.size} open)" }, { e -> e.message ?: "error" })
             runOnUiThread {
-                result.onSuccess {
-                    if (it.isNotEmpty()) prefs.themes = it
-                    status.text = getString(R.string.connected, it.size)
-                }.onFailure {
-                    status.text = getString(R.string.failed, it.message ?: "unknown error")
-                }
+                status.text = getString(R.string.test_result, nuggets, tasks, projects)
             }
         }.start()
     }

@@ -2,6 +2,7 @@ package io.philiphorvath.nugget
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -15,19 +16,32 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class QuickAddActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var input: EditText
+    private lateinit var modeGroup: RadioGroup
     private lateinit var themeButton: Button
+    private lateinit var taskFields: View
+    private lateinit var projectButton: Button
+    private lateinit var priorityButton: Button
+    private lateinit var dueButton: Button
     private lateinit var saveButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var error: TextView
 
+    private var mode = Prefs.MODE_NUGGET
     private val selectedThemes = linkedSetOf<String>()
+    private var project: Pair<String, String>? = null // (name, id)
+    private var priority: String? = null
+    private var due: LocalDate? = null
     private var saved = false
     private var saving = false
 
@@ -48,7 +62,12 @@ class QuickAddActivity : Activity() {
         )
 
         input = findViewById(R.id.input)
+        modeGroup = findViewById(R.id.mode)
         themeButton = findViewById(R.id.themes)
+        taskFields = findViewById(R.id.task_fields)
+        projectButton = findViewById(R.id.project)
+        priorityButton = findViewById(R.id.priority)
+        dueButton = findViewById(R.id.due)
         saveButton = findViewById(R.id.save)
         progress = findViewById(R.id.progress)
         error = findViewById(R.id.error)
@@ -56,14 +75,25 @@ class QuickAddActivity : Activity() {
         findViewById<Button>(R.id.cancel).setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.mic).setOnClickListener { startVoice() }
         themeButton.setOnClickListener { pickThemes() }
+        projectButton.setOnClickListener { pickProject() }
+        priorityButton.setOnClickListener { pickPriority() }
+        dueButton.setOnClickListener { pickDue() }
         saveButton.setOnClickListener { save() }
 
         input.setText(prefs.draft)
         input.setSelection(input.text.length)
+
+        mode = prefs.mode
+        modeGroup.check(if (mode == Prefs.MODE_TASK) R.id.mode_task else R.id.mode_nugget)
+        applyMode()
+        modeGroup.setOnCheckedChangeListener { _, id ->
+            mode = if (id == R.id.mode_task) Prefs.MODE_TASK else Prefs.MODE_NUGGET
+            prefs.mode = mode
+            applyMode()
+        }
+
         handleIntent(intent)
-        showRecent(prefs.recent)
-        refreshRecentInBackground()
-        refreshThemesInBackground()
+        refreshOptionsInBackground()
         input.requestFocus()
     }
 
@@ -95,6 +125,20 @@ class QuickAddActivity : Activity() {
         input.setSelection(input.text.length)
     }
 
+    // ---- Mode ----
+
+    private fun applyMode() {
+        val isTask = mode == Prefs.MODE_TASK
+        themeButton.visibility = if (isTask) View.GONE else View.VISIBLE
+        taskFields.visibility = if (isTask) View.VISIBLE else View.GONE
+        input.setHint(if (isTask) R.string.hint_task else R.string.hint)
+        error.visibility = View.GONE
+        showRecent(prefs.recent(mode))
+        refreshRecentInBackground(mode)
+    }
+
+    private fun dbFor(m: String) = if (m == Prefs.MODE_TASK) prefs.tasksDbId else prefs.databaseId
+
     // ---- Voice ----
 
     private fun startVoice() {
@@ -119,15 +163,17 @@ class QuickAddActivity : Activity() {
         }
     }
 
-    // ---- Recent nuggets ----
+    // ---- Recent items ----
 
-    private fun refreshRecentInBackground() {
+    private fun refreshRecentInBackground(m: String) {
         val token = prefs.token
-        val db = prefs.databaseId
+        val db = dbFor(m)
         Thread {
             runCatching { NotionClient(token).fetchRecent(db, 3) }.onSuccess { items ->
-                prefs.recent = items
-                runOnUiThread { if (!isFinishing && !isDestroyed) showRecent(items) }
+                prefs.setRecent(m, items)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && mode == m) showRecent(items)
+                }
             }
         }.start()
     }
@@ -163,40 +209,99 @@ class QuickAddActivity : Activity() {
         }
     }
 
-    // ---- Themes ----
+    // ---- Options (themes, priorities, projects) ----
 
-    private fun refreshThemesInBackground() {
+    private fun refreshOptionsInBackground() {
         val token = prefs.token
-        val db = prefs.databaseId
+        val nuggetDb = prefs.databaseId
+        val tasksDb = prefs.tasksDbId
+        val projectsDb = prefs.projectsDbId
         Thread {
-            runCatching { NotionClient(token).fetchThemes(db) }
+            val client = NotionClient(token)
+            runCatching { client.fetchOptions(nuggetDb, "Theme") }
                 .onSuccess { if (it.isNotEmpty()) prefs.themes = it }
+            runCatching { client.fetchOptions(tasksDb, "Priority") }
+                .onSuccess { if (it.isNotEmpty()) prefs.priorities = it }
+            runCatching { client.fetchProjects(projectsDb) }
+                .onSuccess { if (it.isNotEmpty()) prefs.projects = it }
         }.start()
+    }
+
+    private fun notLoaded() {
+        Toast.makeText(this, R.string.options_loading, Toast.LENGTH_SHORT).show()
+        refreshOptionsInBackground()
     }
 
     private fun pickThemes() {
         val options = prefs.themes
-        if (options.isEmpty()) {
-            Toast.makeText(this, R.string.themes_loading, Toast.LENGTH_SHORT).show()
-            refreshThemesInBackground()
-            return
-        }
+        if (options.isEmpty()) return notLoaded()
         val checked = BooleanArray(options.size) { options[it] in selectedThemes }
         AlertDialog.Builder(this)
             .setTitle(R.string.themes)
             .setMultiChoiceItems(options.toTypedArray(), checked) { _, which, isChecked ->
                 if (isChecked) selectedThemes.add(options[which]) else selectedThemes.remove(options[which])
             }
-            .setPositiveButton(android.R.string.ok) { _, _ -> updateThemeLabel() }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                themeButton.text = if (selectedThemes.isEmpty()) getString(R.string.themes)
+                else selectedThemes.joinToString(", ")
+            }
             .show()
     }
 
-    private fun updateThemeLabel() {
-        themeButton.text = if (selectedThemes.isEmpty()) {
-            getString(R.string.themes)
-        } else {
-            selectedThemes.joinToString(", ")
-        }
+    private fun pickProject() {
+        val projects = prefs.projects
+        if (projects.isEmpty()) return notLoaded()
+        val labels = arrayOf(getString(R.string.no_project)) + projects.map { it.first }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.project)
+            .setItems(labels) { _, which ->
+                project = if (which == 0) null else projects[which - 1]
+                projectButton.text = project?.let { "📁  ${it.first}" } ?: getString(R.string.project_none)
+            }
+            .show()
+    }
+
+    private fun pickPriority() {
+        val options = prefs.priorities
+        if (options.isEmpty()) return notLoaded()
+        val labels = arrayOf(getString(R.string.no_priority)) + options
+        AlertDialog.Builder(this)
+            .setTitle(R.string.priority)
+            .setItems(labels) { _, which ->
+                priority = if (which == 0) null else options[which - 1]
+                priorityButton.text = priority?.let { "⚑  $it" } ?: getString(R.string.priority_none)
+            }
+            .show()
+    }
+
+    private fun pickDue() {
+        val labels = arrayOf(
+            getString(R.string.no_date), getString(R.string.today),
+            getString(R.string.tomorrow), getString(R.string.pick_date)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.due)
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> setDue(null)
+                    1 -> setDue(LocalDate.now())
+                    2 -> setDue(LocalDate.now().plusDays(1))
+                    else -> {
+                        val d = due ?: LocalDate.now()
+                        DatePickerDialog(this, { _, y, m, day ->
+                            setDue(LocalDate.of(y, m + 1, day))
+                        }, d.year, d.monthValue - 1, d.dayOfMonth).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun setDue(date: LocalDate?) {
+        due = date
+        dueButton.text = date?.let {
+            "📅  " + it.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))
+        } ?: getString(R.string.due_none)
     }
 
     // ---- Save ----
@@ -210,16 +315,25 @@ class QuickAddActivity : Activity() {
         if (saving) return
         setSaving(true)
         val token = prefs.token
-        val db = prefs.databaseId
+        val m = mode
+        val db = dbFor(m)
         val themes = selectedThemes.toList()
+        val projectId = project?.second
+        val prio = priority
+        val dueIso = due?.toString()
         Thread {
-            val result = runCatching { NotionClient(token).createNugget(db, text, themes) }
+            val result = runCatching {
+                val client = NotionClient(token)
+                if (m == Prefs.MODE_TASK) client.createTask(db, text, projectId, prio, dueIso)
+                else client.createNugget(db, text, themes)
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess {
                     saved = true
                     prefs.draft = ""
-                    Toast.makeText(this, R.string.saved, Toast.LENGTH_SHORT).show()
+                    val msg = if (m == Prefs.MODE_TASK) R.string.saved_task else R.string.saved
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     finish()
                 }.onFailure {
                     setSaving(false)
